@@ -245,6 +245,11 @@ void processCheat_IAMLOOSER()
     g_MatrixMap->EnterDialogMode(TEMPLATE_DIALOG_WIN);
 }
 
+void Cheats::activateIamlooser()
+{
+    processCheat_IAMLOOSER();
+}
+
 void processCheat_BUBUBU()
 {
     int delay = 0;

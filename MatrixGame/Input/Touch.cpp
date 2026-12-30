@@ -98,6 +98,7 @@ void TouchControls::reset() {
     turn = throttle = aimX = aimY = 0;
     doubleTap = false;
     autoFire = false;
+    autoFireReady = false;
 }
 
 bool TouchControls::back() {
@@ -125,6 +126,10 @@ Base::CPoint TouchControls::aimAnchor() const {
 Base::CPoint TouchControls::fireCentre() const {
     const auto aim = aimAnchor();
     return {aim.x - int(115 * dp), aim.y + int(112 * dp)};
+}
+
+Base::CPoint TouchControls::winCheatCentre() const {
+    return {g_ScreenX - int(55 * dp), int(55 * dp)};
 }
 
 Base::CPoint TouchControls::autoFireCentre() const {
@@ -175,8 +180,18 @@ void TouchControls::begin(Finger& f, Finger& other) {
     auto& side = *map.GetPlayerSide();
     glide = {};
     lastDrag = f.down;
-    if (pilot && !dialog() && !popup() && !constructor()) return beginPilot(f);
-    if (other.role == Hud || other.role == Minimap || other.role == Consumed || other.role == Marquee) return;
+    if (other.role == Hud || other.role == Minimap ||
+        other.role == Consumed || other.role == Marquee) return;
+
+    // Strategic-mode victory cheat button. Independent of robot pilot controls.
+    if (!dialog() && !popup() && !constructor() &&
+        !side.IsArcadeMode() &&
+        distance(f.pos, winCheatCentre()) <= 38 * dp) {
+        f.role = WinCheat;
+        return;
+    }
+    if (pilot && !dialog() && !popup() && !constructor())
+        return beginPilot(f);
     bool button = false;
     const bool hit = focus(g_IFaceList->TouchPoint(f.pos, dp, &button));
     if (dialog() || popup() || constructor() || hit) {
@@ -274,7 +289,7 @@ float TouchControls::strength(EKeyAction action) const noexcept {
     case KA_UNIT_BACKWARD: return std::max(-throttle, 0.f);
     case KA_UNIT_LEFT: return std::max(-turn, 0.f);
     case KA_UNIT_RIGHT: return std::max(turn, 0.f);
-    case KA_FIRE: return autoFire || has(Fire);
+    case KA_FIRE: return (autoFire && autoFireReady) || has(Fire);
     default: return 0;
     }
 }
@@ -315,6 +330,10 @@ void TouchControls::release(Finger& f, Finger& other, std::uint32_t time) {
     case Drive: turn = throttle = 0; break;
     case Aim: aimX = aimY = 0; break;
     case AutoFire: if (!f.moved) autoFire = !autoFire; break;
+    case WinCheat:
+        if (!f.moved && !side.IsArcadeMode())
+            map.RequestCheatWinConfirmation();
+        break;
     case Hud: {
         // A held control describes its action. Activate a tap at its original
         // position, even if the finger drifted onto an adjacent small button.
@@ -425,6 +444,8 @@ void TouchControls::update(int elapsedMs) {
         if (dialog() && f.role != Hud && f.role != Free) { reset(); return; }
         if (f.role != Free) f.age += std::uint32_t(elapsedMs);
     }
+    autoFireReady = false;
+
     if (pilot && !dialog() && !popup() && !has(Hud) && !has(Minimap)) {
         // Squared response: small deflections give fine aiming.
         const float dt = std::min(elapsedMs, 50) / 1000.f;
@@ -432,6 +453,14 @@ void TouchControls::update(int elapsedMs) {
         cursorX = std::clamp(cursorX + aimX * std::abs(aimX) * speed, 0.f, float(g_ScreenX - 1));
         cursorY = std::clamp(cursorY - aimY * std::abs(aimY) * speed, 0.f, float(g_ScreenY - 1));
         applyCursor();
+
+        // Auto-fire only when a hostile target is inside weapon range.
+        if (autoFire && g_MatrixMap->IsTraceNonPlayerObj()) {
+            auto* robot = static_cast<CMatrixRobotAI*>(
+                g_MatrixMap->GetPlayerSide()->GetArcadedObject());
+            const D3DXVECTOR3 targetPos = g_MatrixMap->m_TraceStopPos;
+            autoFireReady = robot->CheckFireDist(targetPos);
+        }
     }
 }
 
@@ -461,6 +490,17 @@ void TouchControls::draw() const {
             ring(f.start, 23, 25, progress < 1 ? 0xf083eafa : 0xffffce4d, progress);
         }
     }
+    // Victory cheat button is available in strategic mode, not only while piloting.
+    if (!g_MatrixMap->GetPlayerSide()->IsArcadeMode()) {
+        const Point win = winCheatCentre();
+        ring(win, 0, 28, 0x997d5510);
+        ring(win, 25, 28, 0xffffce4d);
+        ring(win, 0, 17, 0xffe6b84f);
+        ring(win, 0, 5, 0xffffe6a0);
+        ring({win.x - int(9 * dp), win.y}, 0, 2, 0xffffe6a0);
+        ring({win.x + int(9 * dp), win.y}, 0, 2, 0xffffe6a0);
+    }
+
     if (!pilot) return;
     const auto joystick = [&](const Finger* finger, Point idle, float x, float y) {
         const Point anchor = finger ? finger->start : idle;
