@@ -16,7 +16,8 @@ using Point = Base::CPoint;
 constexpr unsigned MarqueeDelay = 220, OrderDelay = 350, HintDelay = 400;
 constexpr float StickRadius = 62.f, KnobRadius = 20.f;
 constexpr float StickTravel = StickRadius - KnobRadius;
-constexpr float FireRadius = 36.f;
+constexpr float FireRadius = 48.f;
+constexpr float AutoFireRadius = 25.f;
 constexpr float CursorSpeed = .9f; // screen heights per second at full deflection
 
 bool dialog() { return FLAG(g_MatrixMap->m_Flags, MMFLAG_DIALOG_MODE); }
@@ -96,6 +97,7 @@ void TouchControls::reset() {
     glide = {};
     turn = throttle = aimX = aimY = 0;
     doubleTap = false;
+    autoFire = false;
 }
 
 bool TouchControls::back() {
@@ -122,7 +124,12 @@ Base::CPoint TouchControls::aimAnchor() const {
 
 Base::CPoint TouchControls::fireCentre() const {
     const auto aim = aimAnchor();
-    return {aim.x - int(112 * dp), aim.y + int(30 * dp)};
+    return {aim.x - int(115 * dp), aim.y + int(112 * dp)};
+}
+
+Base::CPoint TouchControls::autoFireCentre() const {
+    const auto aim = aimAnchor();
+    return {aim.x - int(10 * dp), aim.y + int(112 * dp)};
 }
 
 // The robot fires at whatever is under the cursor. HUD taps move the game cursor,
@@ -146,6 +153,8 @@ void TouchControls::beginPilot(Finger& f) {
     applyCursor();
     if (distance(f.pos, fireCentre()) <= (FireRadius + 10) * dp) {
         if (!has(Fire)) f.role = Fire;
+    } else if (distance(f.pos, autoFireCentre()) <= (AutoFireRadius + 10) * dp) {
+        if (!has(AutoFire)) f.role = AutoFire;
     } else if (f.pos.x < g_ScreenX / 2) {
         if (f.pos.y > g_ScreenY * .25f && !has(Drive)) f.role = Drive;
     } else if (f.pos.y > g_ScreenY * .15f && !has(Aim)) f.role = Aim;
@@ -230,8 +239,13 @@ void TouchControls::steer(Finger& f) {
         f.start.x = f.pos.x + int(std::round((f.start.x - f.pos.x) * radius / span));
         f.start.y = f.pos.y + int(std::round((f.start.y - f.pos.y) * radius / span));
     }
-    const auto axis = [this](int delta) {
+    const auto axis = [this, &f](int delta) {
         const float value = delta / (StickTravel * dp);
+        if (f.role == Drive) {
+            // Softer response for robot movement; preserve the original aim feel.
+            const float magnitude = std::clamp((std::abs(value) - .20f) / .80f, 0.f, 1.f);
+            return std::copysign(std::pow(magnitude, 1.6f), value);
+        }
         return std::copysign(std::clamp((std::abs(value) - .16f) / .84f, 0.f, 1.f), value);
     };
     const float x = axis(f.pos.x - f.start.x), y = axis(f.start.y - f.pos.y);
@@ -250,7 +264,7 @@ float TouchControls::strength(EKeyAction action) const noexcept {
     case KA_UNIT_BACKWARD: return std::max(-throttle, 0.f);
     case KA_UNIT_LEFT: return std::max(-turn, 0.f);
     case KA_UNIT_RIGHT: return std::max(turn, 0.f);
-    case KA_FIRE: return has(Fire);
+    case KA_FIRE: return autoFire || has(Fire);
     default: return 0;
     }
 }
@@ -290,6 +304,7 @@ void TouchControls::release(Finger& f, Finger& other, std::uint32_t time) {
         break;
     case Drive: turn = throttle = 0; break;
     case Aim: aimX = aimY = 0; break;
+    case AutoFire: if (!f.moved) autoFire = !autoFire; break;
     case Hud: {
         // A held control describes its action. Activate a tap at its original
         // position, even if the finger drifted onto an adjacent small button.
@@ -449,12 +464,17 @@ void TouchControls::draw() const {
     joystick(stick, {int(g_ScreenX * .26f), int(g_ScreenY * .63f)}, turn, throttle);
     joystick(aim, aimAnchor(), aimX, aimY);
 
-    const bool firing = has(Fire);
+    const bool firing = has(Fire) || autoFire;
     const Point fire = fireCentre();
     ring(fire, 0, FireRadius, firing ? 0xb8a0301c : 0x665c1c10);
     ring(fire, FireRadius - 3, FireRadius, firing ? 0xffffce4d : 0xc0ff7a4d);
-    ring(fire, 0, 9, firing ? 0xffffce4d : 0xc0ff7a4d);
-    ring(fire, 17, 19, firing ? 0xffffce4d : 0xc0ff7a4d);
+    ring(fire, 0, 11, firing ? 0xffffce4d : 0xc0ff7a4d);
+    ring(fire, 22, 24, firing ? 0xffffce4d : 0xc0ff7a4d);
+
+    const Point automatic = autoFireCentre();
+    ring(automatic, 0, AutoFireRadius, autoFire ? 0xb82b8b45 : 0x665c7130);
+    ring(automatic, AutoFireRadius - 3, AutoFireRadius, autoFire ? 0xffb8f078 : 0xc0a6d66b);
+    ring(automatic, 0, autoFire ? 11 : 7, autoFire ? 0xffd9ffad : 0xc0a6d66b);
 
     // The crosshair is always visible; the interface picks its colour from the target.
     if (g_IFaceList->m_InFocus != INTERFACE) g_MatrixMap->m_Cursor.Draw();

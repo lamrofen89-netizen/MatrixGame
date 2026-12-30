@@ -13,7 +13,7 @@ using Matrix::Input::Event;
 
 class TouchControls {
     using Point = Base::CPoint;
-    enum Role { Free, Consumed, Hud, Minimap, World, Pan, Marquee, Place, Camera, Drive, Aim, Fire };
+    enum Role { Free, Consumed, Hud, Minimap, World, Pan, Marquee, Place, Camera, Drive, Aim, Fire, AutoFire };
     struct Finger {
         Role role = Free;
         std::int64_t device = 0, id = 0;
@@ -26,7 +26,7 @@ class TouchControls {
     float zoom = 1, yaw = 0, pitch = 0;
     D3DXVECTOR2 glide{};
     std::uint32_t lastDrag = 0;
-    bool pilot = false, doubleTap = false;
+    bool pilot = false, doubleTap = false, autoFire = false;
     Point lastTap{0, 0};
     std::uint32_t lastTime = 0;
 
@@ -40,6 +40,7 @@ class TouchControls {
     bool has(Role role) const noexcept;
     Base::CPoint aimAnchor() const;
     Base::CPoint fireCentre() const;
+    Base::CPoint autoFireCentre() const;
     void tap(Point p, std::uint32_t time);
     void release(Finger& finger, Finger& other, std::uint32_t time);
 
