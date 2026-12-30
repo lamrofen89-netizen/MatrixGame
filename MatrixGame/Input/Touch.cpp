@@ -141,6 +141,17 @@ void TouchControls::applyCursor() {
 }
 
 void TouchControls::beginPilot(Finger& f) {
+    // Dedicated robot controls take priority over HUD hit-testing.
+    if (distance(f.pos, fireCentre()) <= (FireRadius + 10) * dp) {
+        if (!has(Fire)) f.role = Fire;
+        return;
+    }
+
+    if (distance(f.pos, autoFireCentre()) <= (AutoFireRadius + 10) * dp) {
+        if (!has(AutoFire)) f.role = AutoFire;
+        return;
+    }
+
     bool button = false;
     if (focus(g_IFaceList->TouchPoint(f.pos, dp, &button))) {
         if (has(Hud) || has(Minimap)) return;
@@ -150,14 +161,13 @@ void TouchControls::beginPilot(Finger& f) {
         f.role = minimap ? Minimap : Hud;
         return;
     }
+
     applyCursor();
-    if (distance(f.pos, fireCentre()) <= (FireRadius + 10) * dp) {
-        if (!has(Fire)) f.role = Fire;
-    } else if (distance(f.pos, autoFireCentre()) <= (AutoFireRadius + 10) * dp) {
-        if (!has(AutoFire)) f.role = AutoFire;
-    } else if (f.pos.x < g_ScreenX / 2) {
+    if (f.pos.x < g_ScreenX / 2) {
         if (f.pos.y > g_ScreenY * .25f && !has(Drive)) f.role = Drive;
-    } else if (f.pos.y > g_ScreenY * .15f && !has(Aim)) f.role = Aim;
+    } else if (f.pos.y > g_ScreenY * .15f && !has(Aim)) {
+        f.role = Aim;
+    }
 }
 
 void TouchControls::begin(Finger& f, Finger& other) {
