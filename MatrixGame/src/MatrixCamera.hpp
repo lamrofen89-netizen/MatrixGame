@@ -163,6 +163,7 @@ class CMatrixCamera : public CMain {
 
     D3DXVECTOR2 m_XY_Strategy;
     float m_Ang_Strategy;
+    float m_ArcadeYaw = 0;
 
     SAutoFlyData *m_AFD;
 
@@ -255,6 +256,9 @@ public:
     void ZoomOutStep() { ZoomBy(g_Config.m_CamParams[m_ModeIndex].m_CamMouseWheelStep * 4.5f); }
     void ZoomInStep() { ZoomBy(-g_Config.m_CamParams[m_ModeIndex].m_CamMouseWheelStep * 4.5f); }
     void TransformView(float zoom, float yaw, float pitch);
+    // Look around the piloted robot, relative to its heading.
+    void RotateArcade(float yaw, float pitch);
+    void ResetArcadeYaw() { m_ArcadeYaw = 0; }
     void DragGround(CPoint from, CPoint to, float groundZ);
     void PanBy(const D3DXVECTOR2 &shift);
 

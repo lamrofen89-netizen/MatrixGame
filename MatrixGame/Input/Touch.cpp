@@ -1,5 +1,6 @@
 // MatrixGame - SR2 Planetary battles engine
 // Licensed under GPLv2 or any later version; see LICENSE.
+// Modified on 2026-12-30: camera stick, fire button and fixed crosshair in robot mode.
 #include "Touch.hpp"
 #include "MatrixMap.hpp"
 #include "MatrixRobot.hpp"
@@ -15,6 +16,9 @@ using Point = Base::CPoint;
 constexpr unsigned MarqueeDelay = 220, OrderDelay = 350, HintDelay = 400;
 constexpr float StickRadius = 62.f, KnobRadius = 20.f;
 constexpr float StickTravel = StickRadius - KnobRadius;
+constexpr float FireRadius = 36.f;
+constexpr float LookYawSpeed = 2.4f;   // radians per second at full deflection
+constexpr float LookPitchSpeed = .9f;  // part of the whole tilt range per second
 
 bool dialog() { return FLAG(g_MatrixMap->m_Flags, MMFLAG_DIALOG_MODE); }
 bool popup() { return FLAG(g_IFaceList->m_IfListFlags, POPUP_MENU_ACTIVE) && g_PopupMenu; }
@@ -42,16 +46,15 @@ Point screen(CMatrixMapStatic& object) {
 
 // Only consider objects in the rendered view. Never dereference a remembered
 // target until it is matched against the current list of living units.
-CMatrixMapStatic* nearPoint(Point p, float radius, bool enemies, CMatrixMapStatic* previous = nullptr) {
+CMatrixMapStatic* nearPoint(Point p, float radius) {
     CMatrixMapStatic* best = nullptr;
     float closest = radius;
     for (int i = 0; i < CMatrixMapStatic::GetVisObjCnt(); ++i) {
         auto* obj = CMatrixMapStatic::GetVisObj(i);
-        if (!obj->IsVisible() || !obj->IsLive() || (enemies && obj->GetSide() <= PLAYER_SIDE)) continue;
+        if (!obj->IsVisible() || !obj->IsLive()) continue;
         const auto centre = screen(*obj);
         if (centre.x < 0) continue;
         const float d = distance(p, centre);
-        if (obj == previous && d < 2 * radius) return obj;
         if (d < closest) {
             closest = d;
             best = obj;
@@ -77,7 +80,8 @@ void TouchControls::syncMode() {
     if (pilot != driving) {
         reset();
         pilot = driving;
-        if (pilot) focus({g_ScreenX / 2, g_ScreenY / 2});
+        g_MatrixMap->m_Camera.ResetArcadeYaw();
+        if (pilot) aimAtCentre();
     }
 }
 
@@ -86,10 +90,9 @@ void TouchControls::reset() {
         g_IFaceList->HideHint();
         g_MatrixMap->m_Selection.End();
     }
-    fingers[0] = fingers[1] = {};
+    for (auto& f : fingers) f = {};
     glide = {};
-    turn = throttle = 0;
-    lock = nullptr;
+    turn = throttle = lookX = lookY = 0;
     doubleTap = false;
 }
 
@@ -104,13 +107,54 @@ bool TouchControls::back() {
     return true;
 }
 
+bool TouchControls::has(Role role) const noexcept {
+    for (const auto& f : fingers)
+        if (f.role == role) return true;
+    return false;
+}
+
+// Right stick and fire button sit above the robot panel in the lower right corner.
+Base::CPoint TouchControls::lookAnchor() const {
+    return {g_ScreenX - int(92 * dp), int(g_ScreenY * .53f)};
+}
+
+Base::CPoint TouchControls::fireCentre() const {
+    const auto look = lookAnchor();
+    return {look.x - int(112 * dp), look.y + int(30 * dp)};
+}
+
+// The robot fires at whatever is under the cursor, so keep it on the crosshair.
+void TouchControls::aimAtCentre() {
+    g_IFaceList->m_InFocus = UNKNOWN;
+    g_MatrixMap->m_Cursor.SetPos(Point{g_ScreenX / 2, g_ScreenY / 2});
+    g_MatrixMap->UpdatePointerTrace();
+}
+
+void TouchControls::beginPilot(Finger& f) {
+    bool button = false;
+    if (focus(g_IFaceList->TouchPoint(f.pos, dp, &button))) {
+        if (has(Hud) || has(Minimap)) return;
+        D3DXVECTOR2 point;
+        const bool minimap = !button && g_IFaceList->m_FocusedInterface->m_strName == IF_MINI_MAP
+                             && g_MatrixMap->m_Minimap.CalcMinimap2World(point);
+        f.role = minimap ? Minimap : Hud;
+        return;
+    }
+    aimAtCentre();
+    if (distance(f.pos, fireCentre()) <= (FireRadius + 10) * dp) {
+        if (!has(Fire)) f.role = Fire;
+    } else if (f.pos.x < g_ScreenX / 2) {
+        if (f.pos.y > g_ScreenY * .25f && !has(Drive)) f.role = Drive;
+    } else if (f.pos.y > g_ScreenY * .15f && !has(Look)) f.role = Look;
+}
+
 void TouchControls::begin(Finger& f, Finger& other) {
     auto& map = *g_MatrixMap;
     auto& side = *map.GetPlayerSide();
     glide = {};
     lastDrag = f.down;
+    if (pilot && !dialog() && !popup() && !constructor()) return beginPilot(f);
     if (other.role == Hud || other.role == Minimap || other.role == Consumed || other.role == Marquee) return;
-    const auto cursor = map.m_Cursor.GetPos();
     bool button = false;
     const bool hit = focus(g_IFaceList->TouchPoint(f.pos, dp, &button));
     if (dialog() || popup() || constructor() || hit) {
@@ -121,23 +165,11 @@ void TouchControls::begin(Finger& f, Finger& other) {
         f.role = minimap ? Minimap : Hud;
         return;
     }
-    if (pilot) {
-        map.m_Cursor.SetPos(cursor); // steering does not aim the turret
-        if (other.role != Drive && f.pos.x < g_ScreenX * .45f && f.pos.y > g_ScreenY * .40f) {
-            f.role = Drive;
-            return;
-        }
-        if (other.role != Aim) {
-            f.role = Aim;
-            return;
-        }
-    }
     if (other.role != Free) {
         f.role = other.role = Camera;
         other.start = other.pos;
         zoom = 1;
         pitch = yaw = 0;
-        lock = nullptr;
         return;
     }
     map.UpdatePointerTrace();
@@ -199,8 +231,14 @@ void TouchControls::steer(Finger& f) {
         const float value = delta / (StickTravel * dp);
         return std::copysign(std::clamp((std::abs(value) - .16f) / .84f, 0.f, 1.f), value);
     };
-    turn = axis(f.pos.x - f.start.x);
-    throttle = axis(f.start.y - f.pos.y);
+    const float x = axis(f.pos.x - f.start.x), y = axis(f.start.y - f.pos.y);
+    if (f.role == Drive) {
+        turn = x;
+        throttle = y;
+    } else {
+        lookX = x;
+        lookY = y;
+    }
 }
 
 float TouchControls::strength(EKeyAction action) const noexcept {
@@ -209,19 +247,9 @@ float TouchControls::strength(EKeyAction action) const noexcept {
     case KA_UNIT_BACKWARD: return std::max(-throttle, 0.f);
     case KA_UNIT_LEFT: return std::max(-turn, 0.f);
     case KA_UNIT_RIGHT: return std::max(turn, 0.f);
-    case KA_FIRE: return fingers[0].role == Aim || fingers[1].role == Aim;
+    case KA_FIRE: return has(Fire);
     default: return 0;
     }
-}
-
-void TouchControls::aim(const Finger& f) {
-    auto& map = *g_MatrixMap;
-    lock = nearPoint(f.pos, 26 * dp, true, lock);
-    const auto pos = lock ? screen(*lock) : Point{f.pos.x, std::max(0, f.pos.y - int(22 * dp))};
-    g_IFaceList->m_InFocus = UNKNOWN;
-    map.m_Cursor.SetPos(pos);
-    map.UpdatePointerTrace();
-    if (lock && map.m_TraceStopObj == lock) map.m_TraceStopPos = lock->GetGeoCenter();
 }
 
 void TouchControls::tap(Point p, std::uint32_t time) {
@@ -231,7 +259,7 @@ void TouchControls::tap(Point p, std::uint32_t time) {
     map.UpdatePointerTrace();
     auto*& target = map.m_TraceStopObj;
     if ((!IS_TRACE_STOP_OBJECT(target) || !target->IsLive()) && !FLAG(g_IFaceList->m_IfListFlags, PREORDER_MOVE | PREORDER_PATROL)) {
-        if (auto* object = nearPoint(p, 21 * dp, false)) {
+        if (auto* object = nearPoint(p, 21 * dp)) {
             target = object;
             map.m_TraceStopPos = object->GetGeoCenter();
         }
@@ -258,7 +286,7 @@ void TouchControls::release(Finger& f, Finger& other, std::uint32_t time) {
         other.role = Consumed;
         break;
     case Drive: turn = throttle = 0; break;
-    case Aim: lock = nullptr; break;
+    case Look: lookX = lookY = 0; break;
     case Hud: {
         // A held control describes its action. Activate a tap at its original
         // position, even if the finger drifted onto an adjacent small button.
@@ -304,12 +332,12 @@ void TouchControls::contact(const Event& e) {
     const bool down = e.kind == Event::FingerDown;
     const Point p{std::clamp(e.x, 0, g_ScreenX - 1), std::clamp(e.y, 0, g_ScreenY - 1)};
     const auto matches = [&](const Finger& f) { return f.role != Free && f.id == e.finger && f.device == e.device; };
-    if (down && (matches(fingers[0]) || matches(fingers[1]))) return;
-    for (int i = 0; i != 2; ++i) {
+    if (down && (matches(fingers[0]) || matches(fingers[1]) || matches(fingers[2]))) return;
+    for (int i = 0; i != 3; ++i) {
         auto& f = fingers[i];
-        auto& other = fingers[1 - i];
+        auto& other = fingers[i == 0 ? 1 : 0];
         if (down) {
-            if (f.role != Free) continue;
+            if (f.role != Free || (i == 2 && !pilot)) continue;
             dp = std::isfinite(e.value) ? std::clamp(e.value, .5f, 5.f) : 1.f;
             f = {Consumed, e.device, e.finger, p, p, e.timestamp};
             begin(f, other);
@@ -331,7 +359,8 @@ void TouchControls::contact(const Event& e) {
         switch (f.role) {
         case Pan: pan(previous, p, e.timestamp); break;
         case Camera: transform(); break;
-        case Drive: steer(f); break;
+        case Drive:
+        case Look: steer(f); break;
         case Place:
         case Marquee:
             g_MatrixMap->m_Cursor.SetPos(p);
@@ -366,8 +395,14 @@ void TouchControls::update(int elapsedMs) {
     }
     for (auto& f : fingers) {
         if (dialog() && f.role != Hud && f.role != Free) { reset(); return; }
-        if (f.role == Aim) aim(f);
         if (f.role != Free) f.age += std::uint32_t(elapsedMs);
+    }
+    if (pilot && !dialog() && !popup() && !has(Hud) && !has(Minimap)) {
+        // Squared response: small deflections give fine aiming.
+        const float dt = std::min(elapsedMs, 50) / 1000.f;
+        g_MatrixMap->m_Camera.RotateArcade(lookX * std::abs(lookX) * LookYawSpeed * dt,
+                                           -lookY * std::abs(lookY) * LookPitchSpeed * dt);
+        aimAtCentre();
     }
 }
 
@@ -386,9 +421,10 @@ void TouchControls::draw() const {
         Matrix::Render::overlayStrip(vertices, 2 * (steps + 1), color);
     };
     const Finger* stick = nullptr;
+    const Finger* look = nullptr;
     for (const auto& f : fingers) {
         if (f.role == Drive) stick = &f;
-        if (f.role == Aim) g_MatrixMap->m_Cursor.Draw();
+        if (f.role == Look) look = &f;
         if ((f.role == World || f.role == Minimap) && f.age >= 65 && !f.moved && !IS_PREORDERING) {
             const auto delay = f.role == World ? MarqueeDelay : OrderDelay;
             const float progress = std::min(float(f.age) / delay, 1.f);
@@ -397,12 +433,26 @@ void TouchControls::draw() const {
         }
     }
     if (!pilot) return;
-    const Point anchor = stick ? stick->start : Point{int(g_ScreenX * .26f), int(g_ScreenY * .63f)};
-    const float span = StickTravel * dp / std::max(1.f, std::hypot(turn, throttle));
-    const Point knob{anchor.x + int(turn * span), anchor.y - int(throttle * span)};
-    ring(anchor, 0, StickRadius, stick ? 0x6605222c : 0x3605222c);
-    ring(anchor, StickRadius - 2, StickRadius, stick ? 0xca71ddee : 0x8071ddee);
-    ring(knob, 0, KnobRadius, stick ? 0xb8308494 : 0x66308494);
-    ring(knob, KnobRadius - 2, KnobRadius, stick ? 0xffc7fbff : 0x80c7fbff);
+    const auto joystick = [&](const Finger* finger, Point idle, float x, float y) {
+        const Point anchor = finger ? finger->start : idle;
+        const float span = StickTravel * dp / std::max(1.f, std::hypot(x, y));
+        const Point knob{anchor.x + int(x * span), anchor.y - int(y * span)};
+        ring(anchor, 0, StickRadius, finger ? 0x6605222c : 0x3605222c);
+        ring(anchor, StickRadius - 2, StickRadius, finger ? 0xca71ddee : 0x8071ddee);
+        ring(knob, 0, KnobRadius, finger ? 0xb8308494 : 0x66308494);
+        ring(knob, KnobRadius - 2, KnobRadius, finger ? 0xffc7fbff : 0x80c7fbff);
+    };
+    joystick(stick, {int(g_ScreenX * .26f), int(g_ScreenY * .63f)}, turn, throttle);
+    joystick(look, lookAnchor(), lookX, lookY);
+
+    const bool firing = has(Fire);
+    const Point fire = fireCentre();
+    ring(fire, 0, FireRadius, firing ? 0xb8a0301c : 0x665c1c10);
+    ring(fire, FireRadius - 3, FireRadius, firing ? 0xffffce4d : 0xc0ff7a4d);
+    ring(fire, 0, 9, firing ? 0xffffce4d : 0xc0ff7a4d);
+    ring(fire, 17, 19, firing ? 0xffffce4d : 0xc0ff7a4d);
+
+    // The crosshair stays on screen; the interface picks its colour from the target.
+    if (g_IFaceList->m_InFocus != INTERFACE) g_MatrixMap->m_Cursor.Draw();
 }
 }
