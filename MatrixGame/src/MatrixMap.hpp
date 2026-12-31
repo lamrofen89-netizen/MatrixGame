@@ -666,6 +666,7 @@ public:
 
     void EnterDialogMode(const wchar *hint);
     void LeaveDialogMode(void);
+    void RequestCheatWinConfirmation();
 
     void BeginDieSequence(void);
     bool DieSequenceInProgress(void) { return m_ShadeOn; }

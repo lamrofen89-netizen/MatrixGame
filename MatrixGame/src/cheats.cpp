@@ -245,6 +245,14 @@ void processCheat_IAMLOOSER()
     g_MatrixMap->EnterDialogMode(TEMPLATE_DIALOG_WIN);
 }
 
+void Cheats::activateIamlooser()
+{
+    // Mark the player as the winner in the statistics, as a real victory does.
+    auto* player = g_MatrixMap->GetPlayerSide();
+    player->SetStatValue(STAT_TIME, -player->GetStatValue(STAT_TIME));
+    processCheat_IAMLOOSER();
+}
+
 void processCheat_BUBUBU()
 {
     int delay = 0;

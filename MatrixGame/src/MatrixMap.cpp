@@ -35,6 +35,7 @@
 #include "Interface/CInterface.h"
 #include "Logic/MatrixTactics.h"
 #include "BattleHost.hpp"
+#include "cheats.hpp"
 #include "MatrixSampleStateManager.hpp"
 
 #include "Effects/MatrixEffectLandscapeSpot.hpp"
@@ -3099,6 +3100,55 @@ static void CreateConfirmation(const wchar *hint, DialogButtonHandler handler) {
     g_IFaceList->CreateHintButton(*h, 0, HINT_OK, handler);
     g_IFaceList->CreateHintButton(*h, 1, HINT_CANCEL, ConfirmCancelHandler);
     g_MatrixMap->m_DialogModeHints.push_back(h);
+}
+
+static void CheatWinConfirmHandler()
+{
+    g_MatrixMap->LeaveDialogMode();
+    Cheats::activateIamlooser();
+}
+
+static void CheatWinCancelHandler()
+{
+    g_MatrixMap->LeaveDialogMode();
+}
+
+void CMatrixMap::RequestCheatWinConfirmation()
+{
+    if (m_DialogModeName) return;
+
+    CancelDialogInput();
+    Pause(true);
+    SETFLAG(m_Flags, MMFLAG_DIALOG_MODE);
+    m_DialogModeName = L"CHEAT_WIN_CONFIRM";
+    GetPlayerSide()->PLDropAllActions();
+
+    // Reuse the layout of the game's own Exit confirmation, which has real button
+    // placeholders, and replace only its first text.
+    CBlockPar *bp = g_MatrixData->BlockGet(PAR_TEMPLATES);
+    std::wstring templ;
+    for (int i = 0; i < bp->ParCount(); ++i) {
+        if (bp->ParGetName(i) != TEMPLATE_DIALOG_EXIT) continue;
+        const std::wstring part(bp->ParGet(i));
+        if (templ.empty() ? part[0] != L'|' : part[0] == L'|') templ += part;
+    }
+    const auto from = templ.find(L"|_TEXT:");
+    if (from != std::wstring::npos) {
+        const auto to = templ.find(L'|', from + 1);
+        templ.replace(from, to == std::wstring::npos ? std::wstring::npos : to - from,
+                      L"|_TEXT:Это команда победы через чит. Продолжить?");
+    }
+
+    CMatrixHint* hint = CMatrixHint::Build(templ, g_MatrixData->BlockGet(PAR_REPLACE), TEMPLATE_DIALOG_EXIT);
+    LayoutDialog({&hint, 1}, true, 2 * TouchDialogScale());
+    hint->SetVisible(true);
+
+    g_IFaceList->CreateHintButton(
+        *hint, 0, HINT_OK, CheatWinConfirmHandler);
+    g_IFaceList->CreateHintButton(
+        *hint, 1, HINT_CANCEL, CheatWinCancelHandler);
+
+    m_DialogModeHints.push_back(hint);
 }
 
 void ExitRequestHandler(void) {

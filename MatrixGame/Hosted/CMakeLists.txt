@@ -38,6 +38,9 @@ set_target_properties(MatrixHosted PROPERTIES
     VISIBILITY_INLINES_HIDDEN YES)
 target_compile_features(MatrixHosted PRIVATE cxx_std_20)
 target_compile_definitions(MatrixHosted PUBLIC MATRIX_HOSTED PRIVATE ASSERT_OFF NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MATRIXGAME_CHEATS)
+    target_compile_definitions(MatrixHosted PRIVATE CHEATS_ON)
+endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     # Legacy code type-puns vertex data and expects zero-filled scratch arrays.
     target_compile_options(MatrixHosted PRIVATE -fno-strict-aliasing -ffp-contract=off)

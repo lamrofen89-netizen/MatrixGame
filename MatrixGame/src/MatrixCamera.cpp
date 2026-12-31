@@ -655,6 +655,13 @@ void CMatrixCamera::TransformView(float zoom, float yaw, float pitch) {
     }
 }
 
+void CMatrixCamera::RotateArcade(float yaw, float pitch) {
+    if (m_ModeIndex != CAMERA_INROBOT) return;
+    m_ArcadeYaw = float(AngleNorm(m_ArcadeYaw + yaw));
+    auto& angle = m_AngleParam[CAMERA_INROBOT];
+    angle = std::clamp(angle + pitch, 0.f, 1.f);
+}
+
 void CMatrixCamera::DragGround(CPoint from, CPoint to, float groundZ) {
     if (m_ModeIndex != CAMERA_STRATEGY) return;
     // Intersect both rays with the plane grabbed on touch-down. The actual
@@ -679,6 +686,7 @@ void CMatrixCamera::PanBy(const D3DXVECTOR2 &shift) {
 }
 
 void CMatrixCamera::ResetAngles(void) {
+    m_ArcadeYaw = 0;
     m_Ang_Strategy = g_Config.m_CamBaseAngleZ + g_MatrixMap->m_CameraAngle;
     for (int i = 0; i < CAMERA_PARAM_CNT; ++i) {
         m_AngleParam[i] = g_Config.m_CamParams[i].m_CamAngleParam;
@@ -898,9 +906,13 @@ void CMatrixCamera::CalcLinkPoint(D3DXVECTOR3 &lp, float &angz) {
             lp.z = bot->Z_From_Pos() + g_Config.m_CamParams[CAMERA_INROBOT].m_CamHeight;
 
             float bot_speed = (bot->m_Speed / bot->GetMaxSpeed());
-            lp += bot->m_Forward * LERPFLOAT(bot_speed, g_Config.m_CamInRobotForward0, g_Config.m_CamInRobotForward1);
+            // The point the camera looks past the robot turns together with the view.
+            const float sn = float(sin(m_ArcadeYaw)), cs = float(cos(m_ArcadeYaw));
+            const D3DXVECTOR3 ahead(bot->m_Forward.x * cs - bot->m_Forward.y * sn,
+                                    bot->m_Forward.x * sn + bot->m_Forward.y * cs, bot->m_Forward.z);
+            lp += ahead * LERPFLOAT(bot_speed, g_Config.m_CamInRobotForward0, g_Config.m_CamInRobotForward1);
 
-            angz = (float)(atan2(-bot->m_Forward.x, bot->m_Forward.y) + M_PI_MUL(1));
+            angz = (float)(atan2(-bot->m_Forward.x, bot->m_Forward.y) + M_PI_MUL(1)) + m_ArcadeYaw;
         }
     }
     else {
