@@ -247,6 +247,9 @@ void processCheat_IAMLOOSER()
 
 void Cheats::activateIamlooser()
 {
+    // Mark the player as the winner in the statistics, as a real victory does.
+    auto* player = g_MatrixMap->GetPlayerSide();
+    player->SetStatValue(STAT_TIME, -player->GetStatValue(STAT_TIME));
     processCheat_IAMLOOSER();
 }
 

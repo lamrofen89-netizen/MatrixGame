@@ -3123,14 +3123,24 @@ void CMatrixMap::RequestCheatWinConfirmation()
     m_DialogModeName = L"CHEAT_WIN_CONFIRM";
     GetPlayerSide()->PLDropAllActions();
 
-    const std::wstring text =
-        L"0|_FONT:Font.2Normal|_WIDTH:420|"
-        L"_TEXT:Это команда победы через чит. Продолжить?|"
-        L"_DOWN:24|_MOD:COPY|_TEXT: |_RIGHT:120|"
-        L"_MOD:COPY|_TEXT: ";
+    // Reuse the layout of the game's own Exit confirmation, which has real button
+    // placeholders, and replace only its first text.
+    CBlockPar *bp = g_MatrixData->BlockGet(PAR_TEMPLATES);
+    std::wstring templ;
+    for (int i = 0; i < bp->ParCount(); ++i) {
+        if (bp->ParGetName(i) != TEMPLATE_DIALOG_EXIT) continue;
+        const std::wstring part(bp->ParGet(i));
+        if (templ.empty() ? part[0] != L'|' : part[0] == L'|') templ += part;
+    }
+    const auto from = templ.find(L"|_TEXT:");
+    if (from != std::wstring::npos) {
+        const auto to = templ.find(L'|', from + 1);
+        templ.replace(from, to == std::wstring::npos ? std::wstring::npos : to - from,
+                      L"|_TEXT:Это команда победы через чит. Продолжить?");
+    }
 
-    CMatrixHint* hint = CMatrixHint::Build(text, static_cast<CBlockPar*>(nullptr));
-    LayoutDialog({&hint, 1}, true, TouchDialogScale());
+    CMatrixHint* hint = CMatrixHint::Build(templ, g_MatrixData->BlockGet(PAR_REPLACE), TEMPLATE_DIALOG_EXIT);
+    LayoutDialog({&hint, 1}, true, 2 * TouchDialogScale());
     hint->SetVisible(true);
 
     g_IFaceList->CreateHintButton(

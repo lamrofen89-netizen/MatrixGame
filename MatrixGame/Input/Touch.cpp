@@ -9,6 +9,7 @@
 #include "input.hpp"
 #include <algorithm>
 #include <cmath>
+#include "ButtonIcons.hpp"
 
 namespace Input {
 namespace {
@@ -493,12 +494,7 @@ void TouchControls::draw() const {
     // Victory cheat button is available in strategic mode, not only while piloting.
     if (!g_MatrixMap->GetPlayerSide()->IsArcadeMode()) {
         const Point win = winCheatCentre();
-        ring(win, 0, 28, 0x997d5510);
-        ring(win, 25, 28, 0xffffce4d);
-        ring(win, 0, 17, 0xffe6b84f);
-        ring(win, 0, 5, 0xffffe6a0);
-        ring({win.x - int(9 * dp), win.y}, 0, 2, 0xffffe6a0);
-        ring({win.x + int(9 * dp), win.y}, 0, 2, 0xffffe6a0);
+        ButtonIcons::draw(ButtonIcons::Icon::Victory, win.x, win.y, 28, dp, false);
     }
 
     if (!pilot) return;
@@ -514,17 +510,10 @@ void TouchControls::draw() const {
     joystick(stick, {int(g_ScreenX * .26f), int(g_ScreenY * .63f)}, turn, throttle);
     joystick(aim, aimAnchor(), aimX, aimY);
 
-    const bool firing = has(Fire) || autoFire;
     const Point fire = fireCentre();
-    ring(fire, 0, FireRadius, firing ? 0xb8a0301c : 0x665c1c10);
-    ring(fire, FireRadius - 3, FireRadius, firing ? 0xffffce4d : 0xc0ff7a4d);
-    ring(fire, 0, 11, firing ? 0xffffce4d : 0xc0ff7a4d);
-    ring(fire, 22, 24, firing ? 0xffffce4d : 0xc0ff7a4d);
-
+    ButtonIcons::draw(ButtonIcons::Icon::Attack, fire.x, fire.y, FireRadius, dp, has(Fire) || (autoFire && autoFireReady));
     const Point automatic = autoFireCentre();
-    ring(automatic, 0, AutoFireRadius, autoFire ? 0xb82b8b45 : 0x665c7130);
-    ring(automatic, AutoFireRadius - 3, AutoFireRadius, autoFire ? 0xffb8f078 : 0xc0a6d66b);
-    ring(automatic, 0, autoFire ? 11 : 7, autoFire ? 0xffd9ffad : 0xc0a6d66b);
+    ButtonIcons::draw(ButtonIcons::Icon::AutoFire, automatic.x, automatic.y, AutoFireRadius, dp, autoFire);
 
     // The crosshair is always visible; the interface picks its colour from the target.
     if (g_IFaceList->m_InFocus != INTERFACE) g_MatrixMap->m_Cursor.Draw();
