@@ -15,11 +15,14 @@ namespace Input {
 namespace {
 using Point = Base::CPoint;
 constexpr unsigned MarqueeDelay = 220, OrderDelay = 350, HintDelay = 400;
-constexpr float StickRadius = 62.f, KnobRadius = 20.f;
+constexpr float StickRadius = 82.f, KnobRadius = 26.f;
 constexpr float StickTravel = StickRadius - KnobRadius;
 constexpr float FireRadius = 48.f;
 constexpr float AutoFireRadius = 25.f;
-constexpr float CursorSpeed = 1.8f; // screen heights per second at full deflection
+constexpr float CursorSpeed = 1.35f; // screen heights per second at full deflection
+constexpr float DeadZone = .12f, InnerZone = .6f; // parts of the knob travel
+constexpr float AimInnerSpeed = .25f, DriveInnerSpeed = .35f; // speed at the inner zone border
+constexpr float DriveThrottleLimit = .85f, DriveTurnLimit = .5f;
 
 bool dialog() { return FLAG(g_MatrixMap->m_Flags, MMFLAG_DIALOG_MODE); }
 bool popup() { return FLAG(g_IFaceList->m_IfListFlags, POPUP_MENU_ACTIVE) && g_PopupMenu; }
@@ -265,22 +268,27 @@ void TouchControls::steer(Finger& f) {
         f.start.x = f.pos.x + int(std::round((f.start.x - f.pos.x) * radius / span));
         f.start.y = f.pos.y + int(std::round((f.start.y - f.pos.y) * radius / span));
     }
-    const auto axis = [this, &f](int delta) {
-        const float value = delta / (StickTravel * dp);
-        if (f.role == Drive) {
-            // Softer response for robot movement; preserve the original aim feel.
-            const float magnitude = std::clamp((std::abs(value) - .20f) / .80f, 0.f, 1.f);
-            return std::copysign(std::pow(magnitude, 1.6f), value);
-        }
-        return std::copysign(std::clamp((std::abs(value) - .16f) / .84f, 0.f, 1.f), value);
-    };
-    const float x = axis(f.pos.x - f.start.x), y = axis(f.start.y - f.pos.y);
+    // Two ring zones: slow and precise near the centre, fast towards the rim.
+    float dx = (f.pos.x - f.start.x) / (StickTravel * dp), dy = (f.start.y - f.pos.y) / (StickTravel * dp);
+    const float length = std::hypot(dx, dy);
+    if (length > 1) {
+        dx /= length;
+        dy /= length;
+    }
+    const float tilt = std::min(length, 1.f);
+    const float inner = f.role == Drive ? DriveInnerSpeed : AimInnerSpeed;
+    float speed = 0;
+    if (tilt > InnerZone) speed = inner + (1 - inner) * (tilt - InnerZone) / (1 - InnerZone);
+    else if (tilt > DeadZone) speed = inner * (tilt - DeadZone) / (InnerZone - DeadZone);
+    const float ux = length > 0 ? dx / std::min(length, 1.f) : 0, uy = length > 0 ? dy / std::min(length, 1.f) : 0;
     if (f.role == Drive) {
-        turn = x;
-        throttle = y;
+        // A thumb pushing forward rarely goes exactly straight; ignore small sideways drift.
+        const float side = std::max(0.f, std::abs(ux) - .25f) / .75f;
+        turn = std::copysign(side * speed, ux) * DriveTurnLimit;
+        throttle = uy * speed * DriveThrottleLimit;
     } else {
-        aimX = x;
-        aimY = y;
+        aimX = ux * speed;
+        aimY = uy * speed;
     }
 }
 
@@ -448,11 +456,10 @@ void TouchControls::update(int elapsedMs) {
     autoFireReady = false;
 
     if (pilot && !dialog() && !popup() && !has(Hud) && !has(Minimap)) {
-        // Squared response: small deflections give fine aiming.
         const float dt = std::min(elapsedMs, 50) / 1000.f;
         const float speed = CursorSpeed * g_ScreenY * dt;
-        cursorX = std::clamp(cursorX + aimX * std::abs(aimX) * speed, 0.f, float(g_ScreenX - 1));
-        cursorY = std::clamp(cursorY - aimY * std::abs(aimY) * speed, 0.f, float(g_ScreenY - 1));
+        cursorX = std::clamp(cursorX + aimX * speed, 0.f, float(g_ScreenX - 1));
+        cursorY = std::clamp(cursorY - aimY * speed, 0.f, float(g_ScreenY - 1));
         applyCursor();
 
         // Auto-fire only when a hostile target is inside weapon range.
@@ -498,17 +505,26 @@ void TouchControls::draw() const {
     }
 
     if (!pilot) return;
-    const auto joystick = [&](const Finger* finger, Point idle, float x, float y) {
+    const auto joystick = [&](const Finger* finger, Point idle) {
         const Point anchor = finger ? finger->start : idle;
-        const float span = StickTravel * dp / std::max(1.f, std::hypot(x, y));
-        const Point knob{anchor.x + int(x * span), anchor.y - int(y * span)};
+        // The knob follows the thumb, not the shaped speed.
+        Point knob = anchor;
+        if (finger) {
+            const float dx = float(finger->pos.x - anchor.x), dy = float(finger->pos.y - anchor.y);
+            const float scale = std::min(1.f, StickTravel * dp / std::max(1.f, std::hypot(dx, dy)));
+            knob = {anchor.x + int(dx * scale), anchor.y + int(dy * scale)};
+        }
+        const float border = InnerZone * StickTravel;
         ring(anchor, 0, StickRadius, finger ? 0x6605222c : 0x3605222c);
         ring(anchor, StickRadius - 2, StickRadius, finger ? 0xca71ddee : 0x8071ddee);
+        ring(anchor, 0, border, 0x2471ddee);                          // precise zone
+        ring(anchor, border, StickRadius - 2, 0x12ffffff);            // fast zone
+        ring(anchor, border - 1, border, 0x5071ddee);
         ring(knob, 0, KnobRadius, finger ? 0xb8308494 : 0x66308494);
         ring(knob, KnobRadius - 2, KnobRadius, finger ? 0xffc7fbff : 0x80c7fbff);
     };
-    joystick(stick, {int(g_ScreenX * .26f), int(g_ScreenY * .63f)}, turn, throttle);
-    joystick(aim, aimAnchor(), aimX, aimY);
+    joystick(stick, {int(g_ScreenX * .26f), int(g_ScreenY * .63f)});
+    joystick(aim, aimAnchor());
 
     const Point fire = fireCentre();
     ButtonIcons::draw(ButtonIcons::Icon::Attack, fire.x, fire.y, FireRadius, dp, has(Fire) || (autoFire && autoFireReady));
