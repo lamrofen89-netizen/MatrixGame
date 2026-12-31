@@ -19,7 +19,7 @@ constexpr float StickRadius = 62.f, KnobRadius = 20.f;
 constexpr float StickTravel = StickRadius - KnobRadius;
 constexpr float FireRadius = 48.f;
 constexpr float AutoFireRadius = 25.f;
-constexpr float CursorSpeed = .9f; // screen heights per second at full deflection
+constexpr float CursorSpeed = 1.8f; // screen heights per second at full deflection
 
 bool dialog() { return FLAG(g_MatrixMap->m_Flags, MMFLAG_DIALOG_MODE); }
 bool popup() { return FLAG(g_IFaceList->m_IfListFlags, POPUP_MENU_ACTIVE) && g_PopupMenu; }
